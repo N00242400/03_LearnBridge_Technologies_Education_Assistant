@@ -1,6 +1,7 @@
 .env
+.venv/
 __pycache__/
 *.pyc
 .faiss_cache/
+.corpus_hash
 .DS_Store
-.venv/
