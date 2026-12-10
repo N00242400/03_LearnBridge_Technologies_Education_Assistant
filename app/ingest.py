@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from langchain_docling import DoclingLoader
 from langchain_docling.loader import ExportType
 from langchain_community.vectorstores import FAISS
-from langchain_openai import OpenAIEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
@@ -26,11 +26,9 @@ def get_pdf_files():
 
 
 def get_embeddings():
-    return OpenAIEmbeddings(
-        model="openai/text-embedding-3-small",
-        base_url="https://openrouter.ai/api/v1",
-        api_key=os.environ["OPENROUTER_API_KEY"],
-        check_embedding_ctx_length=False
+    # Free local embeddings: no API key or credits needed.
+    return HuggingFaceEmbeddings(
+        model_name="sentence-transformers/all-MiniLM-L6-v2"
     )
 
 
@@ -124,6 +122,14 @@ def extract_header_metadata(pdf_path, documents):
     if supersedes:
         metadata["supersedes"] = supersedes
 
+    #  warn if the header could not be read properly.
+    if metadata["doc_id"] == "UNKNOWN" or not metadata["version"]:
+        print(
+            f"WARNING: could not read full header metadata from "
+            f"{pdf_path.name} (doc_id={metadata['doc_id']}, "
+            f"version={metadata['version']!r})"
+        )
+
     return metadata
 
 
@@ -131,6 +137,9 @@ def add_metadata(documents, metadata):
     for doc in documents:
         doc.metadata.update(metadata)
         doc.metadata["page"] = page_number(doc)
+
+        #  drop bulky Docling metadata once the page is saved.
+        doc.metadata.pop("dl_meta", None)
 
     return documents
 
@@ -175,9 +184,9 @@ def compute_corpus_hash():
         hasher.update(pdf_file.name.encode())
         hasher.update(pdf_file.read_bytes())
 
-    # Rebuild if document processing settings change.
+    # rebuild if processing settings or embedding model change.
     hasher.update(
-        b"chunk_size:600:overlap:80:metadata_parser:v3"
+        b"chunk_size:600:overlap:80:metadata_parser:v4:minilm"
     )
 
     return hasher.hexdigest()

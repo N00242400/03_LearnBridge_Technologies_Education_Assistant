@@ -1,23 +1,14 @@
+
 """
-CA2 Student Starter Kit — Core (Level 1) Gradio Frontend
-========================================================
-Run with:
-    python app.py
+CA2 Student Starter Kit — Evidence-Based Policy Assistant
 
-What is ALREADY included out of the box (Core Level 1 Features):
-  - Isolated multi-session selector (`Session A` / `Session B` + `+ New Isolated Session`)
-  - Chat conversation view connected to `backend_contract.ask_agent(message, session_id)`
-  - Core grounding `status` and `requires_human_review` escalation display
-  - Core `evidence` citations list (`doc_id`, `page`, `version`, `published_date`, `claim`, `quote`)
-  - Core `uncertainties` bullet list and collapsible Raw JSON viewer
-
-What YOU will extend in Level 2 & Your Architectural Extension:
-  - As you add Level 2 reliability, security, telemetry, and your chosen extension in
-    your backend, use AI coding tools to extend this UI to surface those new features
-    (e.g., quote-verification status, source trust/security warnings, retrieved-chunk
-    inspection, token/cost telemetry) — and document your verification in your AI Usage Log!
+Features:
+- Isolated multi-session conversations
+- Session switching
+- New session creation
+- Individual session reset
+- Structured response and evidence display
 """
-
 
 import json
 import uuid
@@ -29,31 +20,38 @@ from backend_contract import ask_agent
 load_dotenv(override=True)
 
 
-def init_sessions() -> dict:
+def new_session_id():
+    return f"session-{uuid.uuid4().hex}"
+
+
+def init_sessions():
     return {
         "Session A": {
-            "id": f"session-a-{uuid.uuid4().hex[:6]}",
+            "id": new_session_id(),
             "history": []
         },
         "Session B": {
-            "id": f"session-b-{uuid.uuid4().hex[:6]}",
+            "id": new_session_id(),
             "history": []
         },
     }
 
 
-def format_status(resp: dict) -> str:
+def format_status(resp):
     status = resp.get("status", "abstained").upper()
     lines = [f"**Status:** `{status}`"]
 
     if resp.get("requires_human_review"):
-        reason = resp.get("escalation_reason") or "Specialist human review required."
+        reason = (
+            resp.get("escalation_reason")
+            or "Specialist human review required."
+        )
         lines.append(f"\n> **Human Review Required:** {reason}")
 
     return "\n".join(lines)
 
 
-def format_citations(evidence: list[dict]) -> str:
+def format_citations(evidence):
     if not evidence:
         return "*No supporting citations returned for this turn.*"
 
@@ -69,7 +67,7 @@ def format_citations(evidence: list[dict]) -> str:
             meta += f", {ev['published_date']}"
 
         blocks.append(
-            f"**{i}. `{ev.get('doc_id', '?')}`** ({meta})\n"
+            f"**{i}. `{ev.get('doc_id', '?')}` ({meta})**\n"
             f"- **Claim:** {ev.get('claim', '')}\n"
             f"- **Quote:** *\"{ev.get('quote', '')}\"*"
         )
@@ -77,12 +75,18 @@ def format_citations(evidence: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-def format_uncertainties(items: list[str]) -> str:
-    return "\n".join(f"- {u}" for u in items) if items else "*None*"
+def format_uncertainties(items):
+    return (
+        "\n".join(f"- {item}" for item in items)
+        if items else "*None*"
+    )
 
 
-def handle_message(user_message: str, label: str, sessions: dict):
-    sess = sessions[label]
+def handle_message(user_message, label, sessions):
+
+    # Copy the session dictionary before updating Gradio state.
+    sessions = dict(sessions)
+    sess = dict(sessions[label])
 
     if not user_message or not user_message.strip():
         return (
@@ -95,29 +99,34 @@ def handle_message(user_message: str, label: str, sessions: dict):
             "{}"
         )
 
-    # Send the question to the backend using the correct parameter name.
-    resp = ask_agent(
+    response = ask_agent(
         question=user_message,
         session_id=sess["id"]
     )
 
     sess["history"] = sess["history"] + [
         {"role": "user", "content": user_message},
-        {"role": "assistant", "content": resp["answer"]},
+        {
+            "role": "assistant",
+            "content": response["answer"]
+        },
     ]
+
+    sessions[label] = sess
 
     return (
         "",
         sess["history"],
         sessions,
-        format_status(resp),
-        format_citations(resp.get("evidence", [])),
-        format_uncertainties(resp.get("uncertainties", [])),
-        json.dumps(resp, indent=2),
+        format_status(response),
+        format_citations(response.get("evidence", [])),
+        format_uncertainties(response.get("uncertainties", [])),
+        json.dumps(response, indent=2),
     )
 
 
-def switch_session(label: str, sessions: dict):
+def switch_session(label, sessions):
+
     sess = sessions[label]
 
     return (
@@ -130,20 +139,26 @@ def switch_session(label: str, sessions: dict):
     )
 
 
-def create_new_session(sessions: dict):
+def create_new_session(sessions):
+
+    sessions = dict(sessions)
+
     label = f"Session {len(sessions) + 1}"
-    sid = f"session-{uuid.uuid4().hex[:6]}"
+    session_id = new_session_id()
 
     sessions[label] = {
-        "id": sid,
+        "id": session_id,
         "history": []
     }
 
     return (
-        gr.update(choices=list(sessions.keys()), value=label),
+        gr.update(
+            choices=list(sessions.keys()),
+            value=label
+        ),
         sessions,
         [],
-        f"Active `session_id`: `{sid}`",
+        f"Active `session_id`: `{session_id}`",
         "*New isolated session*",
         "*None*",
         "*None*",
@@ -151,9 +166,33 @@ def create_new_session(sessions: dict):
     )
 
 
-with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
+def reset_current_session(label, sessions):
 
-    # Initialise the sessions by calling the function.
+    sessions = dict(sessions)
+
+    # Replace the current session with a fresh memory thread.
+    session_id = new_session_id()
+
+    sessions[label] = {
+        "id": session_id,
+        "history": []
+    }
+
+    return (
+        [],
+        sessions,
+        f"Active `session_id`: `{session_id}`",
+        "*Current conversation reset*",
+        "*None*",
+        "*None*",
+        "{}"
+    )
+
+
+with gr.Blocks(
+    title="CA2 Evidence-Based Policy Assistant"
+) as demo:
+
     sessions_state = gr.State(init_sessions())
 
     gr.Markdown(
@@ -162,6 +201,7 @@ with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
     )
 
     with gr.Row():
+
         session_dd = gr.Dropdown(
             label="Session (Isolated Memory)",
             choices=["Session A", "Session B"],
@@ -174,6 +214,11 @@ with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
             scale=1
         )
 
+        reset_session_btn = gr.Button(
+            "Reset Current Session",
+            scale=1
+        )
+
         session_label = gr.Markdown(
             "Active `session_id`: *(initialising)*"
         )
@@ -181,6 +226,7 @@ with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
     with gr.Row():
 
         with gr.Column(scale=6):
+
             chatbot = gr.Chatbot(
                 label="Conversation",
                 height=380
@@ -197,6 +243,7 @@ with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
             )
 
         with gr.Column(scale=5):
+
             gr.Markdown("### Grounding Status & Escalation")
 
             status_md = gr.Markdown(
@@ -221,7 +268,10 @@ with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
                 )
 
     demo.load(
-        fn=lambda s: f"Active `session_id`: `{s['Session A']['id']}`",
+        fn=lambda sessions: (
+            f"Active `session_id`: "
+            f"`{sessions['Session A']['id']}`"
+        ),
         inputs=[sessions_state],
         outputs=[session_label]
     )
@@ -268,6 +318,20 @@ with gr.Blocks(title="CA2 Evidence-Based Policy Assistant") as demo:
             session_dd,
             sessions_state,
             chatbot,
+            session_label,
+            status_md,
+            citations_md,
+            uncertainties_md,
+            raw_json
+        ]
+    )
+
+    reset_session_btn.click(
+        reset_current_session,
+        inputs=[session_dd, sessions_state],
+        outputs=[
+            chatbot,
+            sessions_state,
             session_label,
             status_md,
             citations_md,

@@ -1,7 +1,9 @@
 from ingest import get_vectorstore
 
+CHUNKS_PER_DOC = 2
 
-def baseline_search(query: str, k: int = 3):
+
+def baseline_search(query: str, k: int = 3, candidate_k: int = None):
     """Original similarity search, retained for baseline evaluation."""
     vector_store = get_vectorstore()
     return vector_store.similarity_search(query, k=k)
@@ -10,16 +12,17 @@ def baseline_search(query: str, k: int = 3):
 def version_aware_search(
     query: str,
     k: int = 3,
-    candidate_k: int = 20
+    candidate_k: int = 30
 ):
     """
-    Version-aware policy retrieval.
+    Improved policy retrieval.
 
-    Uses similarity, authority, document status and
-    supersession relationships to rank official documents.
-
-    Unverified student content is excluded from official
-    policy retrieval.
+    - Uses similarity as the main ranking factor.
+    - Prioritises current authoritative documents.
+    - Penalises documents explicitly superseded by another version.
+    - Keeps up to two chunks per document.
+    - Includes linked historical versions for comparison questions.
+    - Excludes unverified user content.
     """
 
     vector_store = get_vectorstore()
@@ -32,9 +35,7 @@ def version_aware_search(
     if not results:
         return []
 
-    # Remove unverified content and retain the best chunk
-    # from each official document.
-    best_by_document = {}
+    chunks_by_document = {}
 
     for document, distance in results:
         metadata = document.metadata
@@ -46,79 +47,109 @@ def version_aware_search(
 
         doc_id = metadata.get("doc_id", "UNKNOWN")
 
-        if (
-            doc_id not in best_by_document
-            or distance < best_by_document[doc_id][1]
-        ):
-            best_by_document[doc_id] = (document, distance)
+        chunks_by_document.setdefault(doc_id, []).append(
+            (document, distance)
+        )
 
-    candidates = list(best_by_document.values())
-
-    if not candidates:
+    if not chunks_by_document:
         return []
 
-    available_ids = {
-        document.metadata.get("doc_id")
-        for document, _ in candidates
-    }
+    # Keep the two most relevant chunks from each document.
+    for doc_id in chunks_by_document:
+        chunks_by_document[doc_id].sort(
+            key=lambda item: item[1]
+        )
 
-    def authority_score(metadata):
+        chunks_by_document[doc_id] = (
+            chunks_by_document[doc_id][:CHUNKS_PER_DOC]
+        )
+
+    def adjusted_score(item):
+        document, distance = item
+        metadata = document.metadata
+
         trust = metadata.get("trust_level", "").lower()
         status = metadata.get("status", "").lower()
 
-        score = 0
+        score = distance
 
         if trust == "authoritative":
-            score += 5
+            score -= 0.02
 
         if status == "current":
-            score += 5
+            score -= 0.02
         elif status == "partially_superseded":
-            score += 2
+            score += 0.02
         elif status in ("archived_record", "superseded"):
-            score -= 3
+            score += 0.05
+
+        # Explicit supersession relationships take priority.
+        if metadata.get("superseded_by"):
+            score += 0.30
+
+        if metadata.get("supersedes"):
+            score -= 0.05
 
         return score
 
-    def relationship_score(metadata):
-        score = 0
-
-        supersedes = metadata.get("supersedes", "")
-        superseded_by = metadata.get("superseded_by", "")
-
-        if supersedes and supersedes in available_ids:
-            score += 3
-
-        if superseded_by and superseded_by in available_ids:
-            score -= 2
-
-        return score
-
-    # Lower FAISS distance means a better similarity match.
-    # Combine the original similarity order with metadata ranking.
-    candidates.sort(key=lambda item: item[1])
-
-    similarity_ranks = {
-        document.metadata.get("doc_id"): rank
-        for rank, (document, _) in enumerate(candidates)
-    }
-
-    def final_score(item):
-        document, distance = item
-        metadata = document.metadata
-        doc_id = metadata.get("doc_id", "UNKNOWN")
-
-        rank = similarity_ranks[doc_id]
-
-        return (
-            rank
-            - authority_score(metadata)
-            - relationship_score(metadata)
+    # Rank documents using their best matching chunk.
+    ranked_ids = sorted(
+        chunks_by_document,
+        key=lambda doc_id: adjusted_score(
+            chunks_by_document[doc_id][0]
         )
+    )
 
-    candidates.sort(key=final_score)
+    comparison_terms = (
+        "original",
+        "amended",
+        "amendment",
+        "conflicting",
+        "conflict",
+        "superseded",
+        "supersedes",
+        "different versions",
+        "which version",
+        "old",
+        "previous",
+        "earlier",
+        "still",
+    )
 
-    return [
-        document
-        for document, _ in candidates[:k]
-    ]
+    query_lower = query.lower()
+
+    asks_for_comparison = any(
+        term in query_lower
+        for term in comparison_terms
+    )
+
+    selected_ids = ranked_ids[:k]
+
+    # Include linked historical documents for comparison questions.
+    if asks_for_comparison:
+        for doc_id in list(selected_ids):
+            metadata = chunks_by_document[doc_id][0][0].metadata
+
+            related_ids = (
+                metadata.get("supersedes", ""),
+                metadata.get("superseded_by", "")
+            )
+
+            for related_id in related_ids:
+                if (
+                    related_id
+                    and related_id not in selected_ids
+                    and related_id in chunks_by_document
+                ):
+                    if len(selected_ids) >= k:
+                        selected_ids.pop()
+
+                    selected_ids.append(related_id)
+
+    selected = []
+
+    for doc_id in selected_ids:
+        for document, _ in chunks_by_document[doc_id]:
+            selected.append(document)
+
+    return selected
