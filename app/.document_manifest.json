@@ -1,0 +1,12 @@
+{
+    "settings": "chunk_size:600:overlap:80:metadata_parser:v4:minilm",
+    "files": {
+        "academic_integrity.pdf": "e4c720c608f02b1f5f18e22fc0fa8202aea255e78656d29f5d942b8ee8b2bcdf",
+        "assessment_handbook.pdf": "776f64efa7066ac37fee81bfc0bb071b9e576f6fcc58593d7d64a9c5a76219ee",
+        "extension_policy.pdf": "71cc4f5987f9b4da41781e053bfd6c8aa1ef35f0f57a3caea95387eb8eb39932",
+        "it_submission_troubleshooting_guide.pdf": "d00cf472fd3f91c2ed01cc487aa62c7e0916a6db940e9c867b3792484734a016",
+        "student_discussion_board_post.pdf": "6f348084478c9e164683ec4aa043a33f93e7669aada2a8f9082b4578a409ca1e",
+        "submission_deadline_notice.pdf": "fe36cffb0a65bc839e45680a80d284b1b6494f995cf7406977dba72ed5148c12",
+        "submission_deadline_update.pdf": "c747f2df9041199ef53610e6f3468a6bdbd9f4f7dd882f5814c09211932c8a7d"
+    }
+}

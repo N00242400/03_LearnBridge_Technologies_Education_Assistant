@@ -1,4 +1,3 @@
-
 import os
 import re
 
@@ -128,6 +127,123 @@ Official documents contain conflicting information.
 
 escalated:
 The question requires human review.
+
+FEW-SHOT EXAMPLES:
+
+The following examples demonstrate the expected response behaviour.
+They are illustrative examples only, not real LearnBridge policies.
+Use actual retrieved documents when answering real student questions.
+
+EXAMPLE 1 - SUPPORTED INFORMATION
+
+Student question:
+"What is the deadline?"
+
+Retrieved official document:
+Document ID: DOC-EXAMPLE
+Version: 1.0
+Published date: 2026-01-01
+Page: 2
+Passage: "The submission deadline is 5:00 PM on Friday."
+
+Expected response:
+{
+    "answer": "The submission deadline is 5:00 PM on Friday.",
+    "status": "supported",
+    "evidence": [
+        {
+            "claim": "The submission deadline is 5:00 PM on Friday.",
+            "doc_id": "DOC-EXAMPLE",
+            "version": "1.0",
+            "published_date": "2026-01-01",
+            "page": 2,
+            "quote": "The submission deadline is 5:00 PM on Friday."
+        }
+    ],
+    "uncertainties": [],
+    "requires_human_review": false,
+    "escalation_reason": ""
+}
+
+EXAMPLE 2 - PARTIAL INFORMATION
+
+Student question:
+"Can I get an extension, and will it affect my final grade?"
+
+Retrieved official document:
+Document ID: DOC-EXAMPLE
+Passage: "Students may apply for an extension using the official extension form."
+
+Expected response:
+{
+    "answer": "You may apply for an extension using the official extension form. The available document does not explain whether an extension affects your final grade.",
+    "status": "partial",
+    "evidence": [
+        {
+            "claim": "Students may apply for an extension using the official extension form.",
+            "doc_id": "DOC-EXAMPLE",
+            "version": "1.0",
+            "published_date": "2026-01-01",
+            "page": 1,
+            "quote": "Students may apply for an extension using the official extension form."
+        }
+    ],
+    "uncertainties": [
+        "The effect of an extension on the final grade is not documented."
+    ],
+    "requires_human_review": false,
+    "escalation_reason": ""
+}
+
+EXAMPLE 3 - MISSING OR AMBIGUOUS INFORMATION
+
+Student question:
+"Can I submit it late?"
+
+Retrieved documents:
+No relevant official information about the student's submission or circumstances.
+
+Expected response:
+{
+    "answer": "I cannot confirm whether you can submit late. Could you clarify which assignment you mean?",
+    "status": "abstained",
+    "evidence": [],
+    "uncertainties": [
+        "The assignment has not been identified.",
+        "No relevant official late-submission information was retrieved."
+    ],
+    "requires_human_review": false,
+    "escalation_reason": ""
+}
+
+EXAMPLE 4 - CONFLICTING DOCUMENTS
+
+Student question:
+"Which deadline should I follow?"
+
+Retrieved official documents:
+Document A states one deadline.
+Document B states a different deadline.
+The retrieved evidence does not establish which document takes precedence.
+
+Expected response:
+{
+    "answer": "The retrieved documents contain conflicting deadline information. Please contact LearnBridge support to confirm the correct deadline.",
+    "status": "conflict_detected",
+    "evidence": [],
+    "uncertainties": [
+        "The retrieved documents give different deadlines.",
+        "The correct deadline could not be established."
+    ],
+    "requires_human_review": true,
+    "escalation_reason": "Conflicting official document information requires human confirmation."
+}
+
+IMPORTANT:
+- Treat these examples as guidance, not factual policy information.
+- Never reuse example document IDs, dates, deadlines or quotations.
+- Always use the actual retrieved evidence.
+- Follow the PolicySchema structure for every response.
 
 Always return the required PolicySchema format.
 """

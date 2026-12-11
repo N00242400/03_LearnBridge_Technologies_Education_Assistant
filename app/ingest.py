@@ -1,6 +1,7 @@
+
 from pathlib import Path
 import hashlib
-import os
+import json
 import re
 
 from dotenv import load_dotenv
@@ -9,16 +10,17 @@ from langchain_docling.loader import ExportType
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_core.documents import Document
 
 
 load_dotenv()
 
 DOCUMENTS_DIR = Path(__file__).parent / "documents"
 CACHE_DIR = Path(__file__).parent / ".faiss_cache"
-HASH_FILE = Path(__file__).parent / ".corpus_hash"
+MANIFEST_FILE = Path(__file__).parent / ".document_manifest.json"
 
 _vector_store = None
-_cached_hash = None
+_cached_state = None
 
 
 def get_pdf_files():
@@ -67,62 +69,52 @@ def extract_header_metadata(pdf_path, documents):
         )
         return match.group(1).strip() if match else ""
 
-    # Extract document ID.
     doc_id = find(r"Document ID\s*:\s*([A-Z0-9-]+)")
     if doc_id:
         metadata["doc_id"] = doc_id
 
-    # Extract title.
     title = find(
         r"Title\s*:\s*(.*?)(?=\s*(?:[-·]\s*)?(?:Version|Published Date|Status|Department|Trust Level)\s*:|[\r\n]|$)"
     )
     if title:
         metadata["title"] = title
 
-    # Extract version.
     version = find(r"Version\s*:?\s*([0-9][\w.-]*)")
     if version:
         metadata["version"] = version
 
-    # Extract publication date.
     published = find(
         r"Published(?: Date)?\s*:?\s*(\d{4}-\d{2}-\d{2})"
     )
     if published:
         metadata["published_date"] = published
 
-    # Extract document status.
     status = find(r"Status\s*:?\s*([A-Za-z_]+)")
     if status:
         metadata["status"] = status
 
-    # Extract department, including wrapped names.
     department = find(
         r"Department\s*:\s*(.*?)(?=\s*\|\s*Trust Level\s*:|[\r\n]+\s*[-·]?\s*Trust Level\s*:|$)"
     )
     if department:
         metadata["department"] = " ".join(department.split())
 
-    # Extract trust level.
     trust = find(r"Trust Level\s*:\s*([A-Za-z_]+)")
     if trust:
         metadata["trust_level"] = trust
 
-    # Identify documents that have been superseded.
     superseded_by = find(
         r"Superseded By\s*:\s*([A-Z0-9-]+)"
     )
     if superseded_by:
         metadata["superseded_by"] = superseded_by
 
-    # Identify documents that supersede older documents.
     supersedes = find(
         r"Supersedes\s*:\s*([A-Z0-9-]+)"
     )
     if supersedes:
         metadata["supersedes"] = supersedes
 
-    #  warn if the header could not be read properly.
     if metadata["doc_id"] == "UNKNOWN" or not metadata["version"]:
         print(
             f"WARNING: could not read full header metadata from "
@@ -137,8 +129,6 @@ def add_metadata(documents, metadata):
     for doc in documents:
         doc.metadata.update(metadata)
         doc.metadata["page"] = page_number(doc)
-
-        #  drop bulky Docling metadata once the page is saved.
         doc.metadata.pop("dl_meta", None)
 
     return documents
@@ -153,110 +143,209 @@ def split_documents(documents):
     return splitter.split_documents(documents)
 
 
-def ingest_documents():
-    all_chunks = []
+def ingest_pdf(pdf_file):
+    print("Processing changed PDF:", pdf_file.name)
 
-    for pdf_file in get_pdf_files():
-        print("Processing:", pdf_file.name)
-
-        loader = DoclingLoader(
-            file_path=str(pdf_file),
-            export_type=ExportType.DOC_CHUNKS
-        )
-
-        documents = loader.load()
-
-        metadata = extract_header_metadata(pdf_file, documents)
-        documents = add_metadata(documents, metadata)
-
-        chunks = split_documents(documents)
-        all_chunks.extend(chunks)
-
-    print("Total chunks created:", len(all_chunks))
-
-    return all_chunks
-
-
-def compute_corpus_hash():
-    hasher = hashlib.sha256()
-
-    for pdf_file in get_pdf_files():
-        hasher.update(pdf_file.name.encode())
-        hasher.update(pdf_file.read_bytes())
-
-    # rebuild if processing settings or embedding model change.
-    hasher.update(
-        b"chunk_size:600:overlap:80:metadata_parser:v4:minilm"
+    loader = DoclingLoader(
+        file_path=str(pdf_file),
+        export_type=ExportType.DOC_CHUNKS
     )
 
+    documents = loader.load()
+
+    metadata = extract_header_metadata(pdf_file, documents)
+    documents = add_metadata(documents, metadata)
+
+    chunks = split_documents(documents)
+
+    print(f"Created {len(chunks)} chunks from {pdf_file.name}")
+
+    return chunks
+
+
+def compute_file_hash(pdf_file):
+    hasher = hashlib.sha256()
+    hasher.update(pdf_file.read_bytes())
     return hasher.hexdigest()
 
 
+def get_current_state():
+    # Record the hash of each PDF separately.
+    files = {}
+
+    for pdf_file in get_pdf_files():
+        files[pdf_file.name] = compute_file_hash(pdf_file)
+
+    # Changing these settings requires a complete rebuild.
+    settings = (
+        "chunk_size:600:"
+        "overlap:80:"
+        "metadata_parser:v4:"
+        "minilm"
+    )
+
+    return {
+        "settings": settings,
+        "files": files
+    }
+
+
+def save_manifest(state):
+    MANIFEST_FILE.write_text(
+        json.dumps(state, indent=4)
+    )
+
+
+def load_manifest():
+    if not MANIFEST_FILE.exists():
+        return None
+
+    try:
+        return json.loads(MANIFEST_FILE.read_text())
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def remove_document_chunks(vector_store, filenames):
+    # Find the FAISS IDs belonging to the PDFs being removed.
+    ids_to_delete = []
+
+    for faiss_id in vector_store.index_to_docstore_id.values():
+        document_id = str(faiss_id)
+        document = vector_store.docstore.search(document_id)
+
+        if (
+            isinstance(document, Document)
+            and document.metadata.get("source") in filenames
+        ):
+            ids_to_delete.append(document_id)
+
+    if ids_to_delete:
+        vector_store.delete(ids=ids_to_delete)
+        print(
+            f"Removed {len(ids_to_delete)} old chunks "
+            f"from {len(filenames)} PDF(s)."
+        )
+
+
 def build_vector_store():
-    print("Reading LearnBridge documents...")
+    print("Building a new FAISS vector store...")
 
-    documents = ingest_documents()
+    all_chunks = []
 
-    if not documents:
-        raise ValueError("No PDF documents were found.")
+    for pdf_file in get_pdf_files():
+        all_chunks.extend(ingest_pdf(pdf_file))
 
-    print("Creating FAISS vector store...")
+    if not all_chunks:
+        raise ValueError("No PDF documents or chunks were found.")
 
-    vector_store = FAISS.from_documents(
-        documents,
+    print("Total chunks created:", len(all_chunks))
+
+    return FAISS.from_documents(
+        all_chunks,
         get_embeddings()
     )
 
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    vector_store.save_local(str(CACHE_DIR))
-
-    print("FAISS vector store saved!")
-
-    return vector_store
-
 
 def get_vectorstore():
-    global _vector_store, _cached_hash
+    global _vector_store, _cached_state
 
-    current_hash = compute_corpus_hash()
+    current_state = get_current_state()
 
-    # Reuse the vector store already loaded in memory.
-    if _vector_store is not None and _cached_hash == current_hash:
+    if not current_state["files"]:
+        raise ValueError("No PDF documents were found.")
+
+    # Reuse the in-memory vector store if nothing has changed.
+    if (
+        _vector_store is not None
+        and _cached_state == current_state
+    ):
         return _vector_store
 
-    # Load the saved index if the PDFs have not changed.
-    if (
-        HASH_FILE.exists()
-        and HASH_FILE.read_text().strip() == current_hash
-        and (CACHE_DIR / "index.faiss").exists()
-        and (CACHE_DIR / "index.pkl").exists()
-    ):
-        try:
-            print("Loading saved FAISS vector store...")
+    previous_state = load_manifest()
 
-            _vector_store = FAISS.load_local(
+    index_exists = (
+        (CACHE_DIR / "index.faiss").exists()
+        and (CACHE_DIR / "index.pkl").exists()
+    )
+
+    # Load the existing index if it is available.
+    if previous_state is not None and index_exists:
+        try:
+            print("Loading existing FAISS vector store...")
+
+            vector_store = FAISS.load_local(
                 str(CACHE_DIR),
                 get_embeddings(),
                 allow_dangerous_deserialization=True
             )
 
-            _cached_hash = current_hash
+            # If processing settings changed, rebuild everything.
+            if previous_state.get("settings") != current_state["settings"]:
+                print("Processing settings changed. Rebuilding all PDFs.")
+                vector_store = build_vector_store()
 
-            print("Saved vector store loaded!")
+            else:
+                old_files = previous_state.get("files", {})
+                new_files = current_state["files"]
 
-            return _vector_store
+                changed_files = [
+                    name for name, file_hash in new_files.items()
+                    if old_files.get(name) != file_hash
+                ]
+
+                deleted_files = [
+                    name for name in old_files
+                    if name not in new_files
+                ]
+
+                files_to_update = changed_files + deleted_files
+
+                if not files_to_update:
+                    print("No PDF changes detected. Using saved index.")
+
+                    _vector_store = vector_store
+                    _cached_state = current_state
+
+                    return _vector_store
+
+                print("Changed PDFs:", changed_files)
+                print("Deleted PDFs:", deleted_files)
+
+                # Remove old chunks for changed or deleted PDFs.
+                remove_document_chunks(
+                    vector_store,
+                    files_to_update
+                )
+
+                # Only process PDFs that are new or have changed.
+                for filename in changed_files:
+                    pdf_file = DOCUMENTS_DIR / filename
+                    new_chunks = ingest_pdf(pdf_file)
+
+                    if new_chunks:
+                        vector_store.add_documents(new_chunks)
+
+                print("Incremental FAISS update complete.")
 
         except Exception as error:
-            print("Could not load saved index:", error)
-            print("Rebuilding vector store...")
+            print("Could not update saved index:", error)
+            print("Rebuilding the complete vector store...")
+            vector_store = build_vector_store()
 
-    # Rebuild if documents changed or cache is missing.
-    print("Documents changed or cache is empty. Rebuilding...")
+    else:
+        print("No existing index found. Processing all PDFs.")
+        vector_store = build_vector_store()
 
-    _vector_store = build_vector_store()
-    _cached_hash = current_hash
+    # Save the updated index and its per-document hashes.
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    vector_store.save_local(str(CACHE_DIR))
+    save_manifest(current_state)
 
-    HASH_FILE.write_text(current_hash)
+    print("FAISS vector store saved!")
+
+    _vector_store = vector_store
+    _cached_state = current_state
 
     return _vector_store
 
