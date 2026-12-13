@@ -295,7 +295,7 @@ def main():
                 None
             )
 
-            # Keep completed tests; retry previous failures.
+            # Keep completed tests, retry previous failures.
             if existing and not existing.get("error"):
                 print(
                     f"\n[{system_name.upper()}] "

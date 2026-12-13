@@ -28,7 +28,6 @@ def get_pdf_files():
 
 
 def get_embeddings():
-    # Free local embeddings: no API key or credits needed.
     return HuggingFaceEmbeddings(
         model_name="sentence-transformers/all-MiniLM-L6-v2"
     )
@@ -170,7 +169,7 @@ def compute_file_hash(pdf_file):
 
 
 def get_current_state():
-    # Record the hash of each PDF separately.
+    # Record the hash of each PDF separately
     files = {}
 
     for pdf_file in get_pdf_files():
@@ -207,7 +206,7 @@ def load_manifest():
 
 
 def remove_document_chunks(vector_store, filenames):
-    # Find the FAISS IDs belonging to the PDFs being removed.
+    # Find the FAISS IDs belonging to the PDFs being removed
     ids_to_delete = []
 
     for faiss_id in vector_store.index_to_docstore_id.values():
@@ -255,7 +254,7 @@ def get_vectorstore():
     if not current_state["files"]:
         raise ValueError("No PDF documents were found.")
 
-    # Reuse the in-memory vector store if nothing has changed.
+    # Reuse the in memory vector store if nothing has changed
     if (
         _vector_store is not None
         and _cached_state == current_state
@@ -269,7 +268,7 @@ def get_vectorstore():
         and (CACHE_DIR / "index.pkl").exists()
     )
 
-    # Load the existing index if it is available.
+    # Load the existing index if it is available
     if previous_state is not None and index_exists:
         try:
             print("Loading existing FAISS vector store...")
@@ -280,7 +279,7 @@ def get_vectorstore():
                 allow_dangerous_deserialization=True
             )
 
-            # If processing settings changed, rebuild everything.
+            # If processing settings changed, rebuild everything
             if previous_state.get("settings") != current_state["settings"]:
                 print("Processing settings changed. Rebuilding all PDFs.")
                 vector_store = build_vector_store()
@@ -312,13 +311,13 @@ def get_vectorstore():
                 print("Changed PDFs:", changed_files)
                 print("Deleted PDFs:", deleted_files)
 
-                # Remove old chunks for changed or deleted PDFs.
+                # Remove old chunks for changed or deleted PDFs
                 remove_document_chunks(
                     vector_store,
                     files_to_update
                 )
 
-                # Only process PDFs that are new or have changed.
+                # Only process PDFs that are new or have changed
                 for filename in changed_files:
                     pdf_file = DOCUMENTS_DIR / filename
                     new_chunks = ingest_pdf(pdf_file)
@@ -337,7 +336,7 @@ def get_vectorstore():
         print("No existing index found. Processing all PDFs.")
         vector_store = build_vector_store()
 
-    # Save the updated index and its per-document hashes.
+    # Save the updated index and its per document hashes
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     vector_store.save_local(str(CACHE_DIR))
     save_manifest(current_state)
@@ -350,6 +349,6 @@ def get_vectorstore():
     return _vector_store
 
 
-# Keep the name used by the current agent.py.
+
 def get_cached_vector_store():
     return get_vectorstore()

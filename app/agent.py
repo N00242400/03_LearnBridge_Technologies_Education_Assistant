@@ -15,7 +15,7 @@ from schemas import PolicySchema
 _checkpointer = InMemorySaver()
 
 
-# Limit requests to help manage Gemini free-tier usage.
+# Limit requests to help manage ai model
 _rate_limiter = InMemoryRateLimiter(
     requests_per_second=0.15,
     max_bucket_size=1,
@@ -254,7 +254,6 @@ def normalize_text(value):
 
     text = str(value)
 
-    # Standardise smart quotes and dash characters.
     replacements = {
         "\u2018": "'",
         "\u2019": "'",
@@ -267,10 +266,10 @@ def normalize_text(value):
     for old, new in replacements.items():
         text = text.replace(old, new)
 
-    # Remove common Markdown formatting characters.
+    # Remove common Markdown formatting characters
     text = re.sub(r"[*_`>#]", "", text)
 
-    # Standardise whitespace and case.
+    # whitespace and case
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
@@ -333,7 +332,7 @@ def validate_evidence(response, documents):
 
         matching_chunks = []
 
-        # Check every retrieved chunk for matching metadata.
+        # Check every retrieved chunk for matching metadata
         for doc in document_lookup[doc_id]:
 
             metadata = doc.metadata
@@ -368,7 +367,7 @@ def validate_evidence(response, documents):
             )
             continue
 
-        # Accept the quotation if it appears in ANY matching chunk.
+        # Accept the quotation if it appears in any matching chunk
         quote_found = any(
             quoted_text in normalize_text(doc.page_content)
             for doc in matching_chunks
@@ -405,11 +404,16 @@ def validate_evidence(response, documents):
 
 
 def ask_agent_text(question: str, session_id: str):
+    import time
+    start_time = time.time()
 
-    # Keep retrieved documents for this question only.
+    print("\n========== NEW QUESTION ==========")
+    print("Question:", question)
+
+ 
     turn_docs = []
 
-    # Prevent repeated searches during the same question.
+    # Prevent repeated searches during the same question
     search_performed = False
 
     @tool
@@ -426,10 +430,17 @@ def ask_agent_text(question: str, session_id: str):
 
         search_performed = True
 
+        search_start = time.time()
+
         documents = version_aware_search(
             query=query,
             k=3,
-            candidate_k=20,
+            candidate_k=20
+        )
+
+        print(
+            f"FAISS retrieval took "
+            f"{time.time() - search_start:.2f} seconds"
         )
 
         turn_docs.extend(documents)
@@ -483,6 +494,11 @@ def ask_agent_text(question: str, session_id: str):
             },
         )
 
+        print(
+            f"Agent processing took "
+            f"{time.time() - start_time:.2f} seconds"
+            )
+
         response = result.get("structured_response")
 
         if response is None:
@@ -493,10 +509,10 @@ def ask_agent_text(question: str, session_id: str):
         if hasattr(response, "model_dump"):
             response = response.model_dump()
 
-        # Verify the evidence against the actual retrieved documents.
+        # Verify the evidence against the actual retrieved documents
         response = validate_evidence(response, turn_docs)
 
-        # Prevent unsupported policy claims in evidence-free abstentions.
+        # Prevent unsupported policy claims in evidence free abstentions
         if (
             response.get("status") == "abstained"
             and not response.get("evidence")
